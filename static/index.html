@@ -20,6 +20,13 @@
   table.tbl th{background:#f1f5f9;text-align:right;padding:6px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
   table.tbl td{text-align:right;padding:6px 10px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums}
   table.tbl td:first-child,table.tbl th:first-child{text-align:left}
+  /* Chart.js con maintainAspectRatio:false legge l'altezza del CONTAINER
+     del canvas, non del canvas stesso. Se il container è height:auto il
+     sizing diventa circolare (canvas cresce -> card cresce -> loop -> 6000px).
+     Fix: wrapper con altezza fissa. */
+  .chart-wrap{position:relative;height:240px;width:100%}
+  .chart-wrap.donut{height:300px}
+  .chart-wrap canvas{position:absolute;inset:0;width:100% !important;height:100% !important}
   .scroll-y{max-height:340px;overflow-y:auto}
   .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
 </style>
@@ -164,8 +171,20 @@ document.querySelectorAll('#tabs .tab').forEach(t=>t.onclick=()=>{
 const charts={};
 function destroyCharts(prefix){Object.keys(charts).forEach(k=>{if(k.startsWith(prefix)){charts[k].destroy();delete charts[k]}})}
 function makeCanvas(parent,id){
-  parent.insertAdjacentHTML('beforeend',`<canvas id="${id}" height="180"></canvas>`);
-  return el(id);
+  // Non duplica: il canvas esiste già nel template del render.
+  // Lo avvolge in un .chart-wrap con altezza fissa, perché Chart.js con
+  // maintainAspectRatio:false legge l'altezza del container del canvas.
+  // Senza un container con altezza determinata, il sizing è circolare
+  // (card height:auto -> canvas cresce -> card cresce -> loop infinito).
+  const c = el(id);
+  if(!c) return null;
+  if(!c.parentElement.classList.contains('chart-wrap')){
+    const wrap = document.createElement('div');
+    wrap.className = 'chart-wrap' + (c.classList.contains('donut') ? ' donut' : '');
+    c.parentElement.insertBefore(wrap, c);
+    wrap.appendChild(c);
+  }
+  return c;
 }
 
 function render(j){
@@ -238,7 +257,7 @@ function renderAvanzo(d){
     <h2 class="font-bold text-lg mb-2">2 · Avanzo di amministrazione</h2>
     <p class="text-sm text-slate-600 mb-2">${d.per_anno[0]?.nota||''}</p>
     <div class="grid md:grid-cols-2 gap-4">
-      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Scomposizione cassa netta (ultimo anno)</h3><canvas id="avChart" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Scomposizione cassa netta (ultimo anno)</h3><canvas id="avChart" class="donut" height="220"></canvas></div>
       <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Serie storica componenti</h3><canvas id="avSerie" height="220"></canvas></div>
     </div>
     <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
@@ -272,7 +291,7 @@ function renderEntrate(d){
     <p class="text-sm text-slate-600 mb-3">Scomposizione per titolo: tributarie (T1), extratributarie (T2), servizi per conto terzi (T3), trasferimenti (T5), regolarizzazioni (T9).</p>
     <div class="grid md:grid-cols-2 gap-4">
       <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Serie storica per titolo</h3><canvas id="enChart" height="220"></canvas></div>
-      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Composizione % ultimo anno</h3><canvas id="enPie" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Composizione % ultimo anno</h3><canvas id="enPie" class="donut" height="220"></canvas></div>
     </div>
     <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
     <div class="overflow-x-auto scroll-y">${tabEntrate(d.per_anno)}</div></div>`);
