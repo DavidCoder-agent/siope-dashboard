@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SIOPE Dashboard · Analisi Bilancio Comunale</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+  body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .badge-ok{background:#dcfce7;color:#166534}
+  .badge-warn{background:#fef9c3;color:#854d0e}
+  .badge-bad{background:#fee2e2;color:#991b1b}
+  .badge-info{background:#dbeafe;color:#1e40af}
+  .tab-active{background:#1e40af;color:#fff}
+  .tab{cursor:pointer;padding:8px 14px;border-radius:8px;font-weight:600;font-size:14px}
+  .tab:hover{background:#e0e7ff}
+  table.tbl{width:100%;border-collapse:collapse;font-size:13px}
+  table.tbl th{background:#f1f5f9;text-align:right;padding:6px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+  table.tbl td{text-align:right;padding:6px 10px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums}
+  table.tbl td:first-child,table.tbl th:first-child{text-align:left}
+  .scroll-y{max-height:340px;overflow-y:auto}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<div class="max-w-[1400px] mx-auto px-4 py-6">
+
+  <!-- Header -->
+  <header class="flex items-center justify-between mb-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900">🏛️ SIOPE Dashboard</h1>
+      <p class="text-sm text-slate-500">Analisi di bilancio dei comuni italiani su dati di cassa SIOPE (Banca d'Italia · RGS)</p>
+    </div>
+    <div class="text-xs text-slate-400">CC BY-NC 4.0 · aggiornamento settimanale</div>
+  </header>
+
+  <!-- Selettore -->
+  <div class="card p-4 mb-4">
+    <div class="grid md:grid-cols-12 gap-3 items-end">
+      <div class="md:col-span-5">
+        <label class="block text-xs font-semibold mb-1 text-slate-600">Comune</label>
+        <div class="relative">
+          <input id="search" autocomplete="off" placeholder="Es: Milano, Roma Capitale, Bari…"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <div id="sugg" class="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg max-h-72 overflow-y-auto hidden"></div>
+        </div>
+      </div>
+      <div class="md:col-span-3">
+        <label class="block text-xs font-semibold mb-1 text-slate-600">Anni (separa con virgola)</label>
+        <input id="anni" value="2017,2018,2019,2020,2021,2022,2023,2024"
+          class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div class="md:col-span-2">
+        <button id="btnRun" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold rounded-lg px-4 py-2 text-sm">
+          Analizza →
+        </button>
+      </div>
+      <div class="md:col-span-2 text-xs text-slate-500" id="comuneInfo"></div>
+    </div>
+    <div id="errBar" class="hidden mt-3 text-sm bg-red-50 border border-red-200 text-red-700 rounded px-3 py-2"></div>
+  </div>
+
+  <!-- Loading -->
+  <div id="loading" class="hidden card p-6 mb-4 text-center text-slate-500">
+    <div class="animate-pulse">⏳ Caricamento dati SIOPE (download dei CSV se necessario, può richiedere minuti al primo avvio)…</div>
+  </div>
+
+  <!-- Risultati -->
+  <div id="results" class="hidden">
+
+    <!-- Tabs -->
+    <div class="card p-2 mb-4 flex flex-wrap gap-1" id="tabs">
+      <div class="tab tab-active" data-tab="1">1 · Equilibri</div>
+      <div class="tab" data-tab="2">2 · Avanzo</div>
+      <div class="tab" data-tab="3">3 · Entrate</div>
+      <div class="tab" data-tab="4">4 · Spesa corrente</div>
+      <div class="tab" data-tab="5">5 · Investimenti</div>
+      <div class="tab" data-tab="6">6 · Cassa & debiti</div>
+      <div class="tab" data-tab="7">7 · Partecipate</div>
+    </div>
+
+    <!-- Tab panels -->
+    <section id="panel-1" class="panel"></section>
+    <section id="panel-2" class="panel hidden"></section>
+    <section id="panel-3" class="panel hidden"></section>
+    <section id="panel-4" class="panel hidden"></section>
+    <section id="panel-5" class="panel hidden"></section>
+    <section id="panel-6" class="panel hidden"></section>
+    <section id="panel-7" class="panel hidden"></section>
+  </div>
+
+  <footer class="mt-8 text-xs text-slate-400 text-center">
+    Dati: <a class="underline" target="_blank" href="https://www.siope.it/Siope/">SIOPE</a> ·
+    Software dimostrativo per analisi di cassa. Per avanzo formale, debiti residui e
+    inventario partecipate serve anche il consuntivo (OpenBDP/ReNDiS MEF).
+  </footer>
+</div>
+
+<script>
+const fmtEUR = new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR',maximumFractionDigits:0});
+const fmtNum = new Intl.NumberFormat('it-IT',{maximumFractionDigits:2});
+const fmtPc  = new Intl.NumberFormat('it-IT',{maximumFractionDigits:2});
+
+function el(id){return document.getElementById(id)}
+function money(v){return v==null? '-' : fmtEUR.format(v)}
+function num(v){return v==null? '-' : fmtNum.format(v)}
+function badge(cls,txt){return `<span class="pill ${cls}">${txt}</span>`}
+
+// ---- autocomplete ----
+let suggTimer=null;
+el('search').addEventListener('input', e=>{
+  clearTimeout(suggTimer);
+  const q=e.target.value.trim();
+  const box=el('sugg');
+  if(q.length<2){box.classList.add('hidden');return}
+  suggTimer=setTimeout(async()=>{
+    const r=await fetch(`/api/comuni?q=${encodeURIComponent(q)}&limit=20`);
+    const j=await r.json();
+    box.innerHTML = j.comuni.map(c=>`<div class="px-3 py-2 hover:bg-blue-50 cursor-pointer text-sm" data-cod="${c.cod_ente}">
+      <b>${c.descrizione}</b> · ${c.provincia||''} · ${c.regione||''} · ${fmtNum.format(c.popolazione)} ab.</div>`).join('');
+    box.classList.remove('hidden');
+    box.querySelectorAll('[data-cod]').forEach(d=>{
+      d.onclick=()=>{
+        el('search').value=d.dataset.cod;
+        box.classList.add('hidden');
+        el('comuneInfo').textContent='Cod. ente: '+d.dataset.cod;
+      };
+    });
+  },200);
+});
+
+// ---- run ----
+el('btnRun').onclick=runAnalisi;
+async function runAnalisi(){
+  const cod=el('search').value.trim();
+  const anni=el('anni').value.trim();
+  if(!cod){showErr('Seleziona un comune');return}
+  el('errBar').classList.add('hidden');
+  el('loading').classList.remove('hidden');
+  el('results').classList.add('hidden');
+  try{
+    const url=`/api/analisi/${encodeURIComponent(cod)}?anni=${encodeURIComponent(anni)}`;
+    const r=await fetch(url);
+    if(!r.ok){const t=await r.text();throw new Error(t)}
+    const j=await r.json();
+    render(j);
+    el('loading').classList.add('hidden');
+    el('results').classList.remove('hidden');
+  }catch(e){showErr(e.message);el('loading').classList.add('hidden')}
+}
+function showErr(m){const b=el('errBar');b.textContent=m;b.classList.remove('hidden')}
+
+// ---- tabs ----
+document.querySelectorAll('#tabs .tab').forEach(t=>t.onclick=()=>{
+  document.querySelectorAll('#tabs .tab').forEach(x=>x.classList.remove('tab-active'));
+  t.classList.add('tab-active');
+  document.querySelectorAll('.panel').forEach(p=>p.classList.add('hidden'));
+  el('panel-'+t.dataset.tab).classList.remove('hidden');
+});
+
+// ---- rendering ----
+const charts={};
+function destroyCharts(prefix){Object.keys(charts).forEach(k=>{if(k.startsWith(prefix)){charts[k].destroy();delete charts[k]}})}
+function makeCanvas(parent,id){
+  parent.insertAdjacentHTML('beforeend',`<canvas id="${id}" height="180"></canvas>`);
+  return el(id);
+}
+
+function render(j){
+  const a=j.analisi;
+  const comune=j.comune;
+  el('comuneInfo').innerHTML=`<b>${comune.descrizione}</b><br>${comune.provincia||''} · ${comune.regione||''}<br>${fmtNum.format(comune.popolazione)} ab. · ${j.n_movimenti} mov.`;
+  renderEquilibri(a.equilibri);
+  renderAvanzo(a.avanzo);
+  renderEntrate(a.entrate);
+  renderSpesaCorrente(a.spesa_corrente);
+  renderInvestimenti(a.investimenti, comune.popolazione);
+  renderCassaDebiti(a.cassa_debiti);
+  renderPartecipate(a.partecipate);
+}
+
+// --- 1 Equilibri ---
+function renderEquilibri(d){
+  const p=el('panel-1'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">1 · Equilibri di bilancio</h2>
+    <p class="text-sm text-slate-600 mb-3">Verifica: <b>entrate correnti ≥ spese correnti + quota mutui</b>.
+    Si controlla inoltre che l'equilibrio non derivi da oneri di urbanizzazione, entrate una tantum o utilizzo avanzo.</p>
+    <div id="eq-cards" class="grid md:grid-cols-3 gap-3 mb-4"></div>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Serie surplus</h3><canvas id="eqChart" height="200"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Componenti non strutturali</h3><canvas id="eqCompChart" height="200"></canvas></div>
+    </div>
+    <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
+    <div class="overflow-x-auto scroll-y">${tabEquilibri(d.per_anno)}</div>
+  </div>`);
+  // cards ultimo anno
+  const last=d.per_anno[d.per_anno.length-1];
+  const cards=el('eq-cards');
+  cards.innerHTML=`
+    <div class="card p-3"><div class="text-xs text-slate-500">Equilibrio formale ${last.anno}</div>
+      <div class="text-xl font-bold mt-1">${last.equilibrio_formale?badge('badge-ok','OK'):badge('badge-bad','NO')}</div>
+      <div class="text-xs mt-1">Surplus: ${money(last.surplus)}</div></div>
+    <div class="card p-3"><div class="text-xs text-slate-500">Equilibrio strutturale</div>
+      <div class="text-xl font-bold mt-1">${last.equilibrio_strutturale?badge('badge-ok','OK'):badge('badge-warn','PRECARIO')}</div>
+      <div class="text-xs mt-1">Al netto componenti: ${money(last.surplus_al_netto_componenti)}</div></div>
+    <div class="card p-3"><div class="text-xs text-slate-500">Dipendenza componenti non strutturali</div>
+      <div class="text-xl font-bold mt-1">${last.dipendenza_componenti_non_strutturali?badge('badge-warn','SI'):badge('badge-ok','NO')}</div>
+      <div class="text-xs mt-1">Oneri urb+una tantum+avanzo: ${money(last.oneri_urbanizzazione+last.entrate_una_tantum+last.utilizzo_avanzo)}</div></div>`;
+  destroyCharts('eq');
+  const years=d.per_anno.map(r=>r.anno);
+  charts.eqChart=new Chart(makeCanvas(p,'eqChart').getContext('2d'),{type:'bar',data:{
+    labels:years,
+    datasets:[
+      {label:'Surplus formale',data:d.per_anno.map(r=>r.surplus),backgroundColor:'#1e40af'},
+      {label:'Surplus al netto',data:d.per_anno.map(r=>r.surplus_al_netto_componenti),backgroundColor:'#f59e0b'},
+    ]},options:chartBase('€')});
+  charts.eqCompChart=new Chart(makeCanvas(p,'eqCompChart').getContext('2d'),{type:'bar',data:{
+    labels:years,
+    datasets:[
+      {label:'Oneri urbanizzazione',data:d.per_anno.map(r=>r.oneri_urbanizzazione),backgroundColor:'#a855f7'},
+      {label:'Una tantum',data:d.per_anno.map(r=>r.entrate_una_tantum),backgroundColor:'#ec4899'},
+      {label:'Utilizzo avanzo',data:d.per_anno.map(r=>r.utilizzo_avanzo),backgroundColor:'#f97316'},
+    ]},options:chartBase('€')});
+}
+function tabEquilibri(rows){
+  const cols=['anno','entrate_correnti','spese_correnti','quota_mutui','surplus','oneri_urbanizzazione','entrate_una_tantum','utilizzo_avanzo','surplus_al_netto_componenti'];
+  return `<table class="tbl"><thead><tr>${cols.map(c=>`<th>${c.replace(/_/g,' ')}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c==='anno'?r[c]:money(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// --- 2 Avanzo ---
+function renderAvanzo(d){
+  const p=el('panel-2'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">2 · Avanzo di amministrazione</h2>
+    <p class="text-sm text-slate-600 mb-2">${d.per_anno[0]?.nota||''}</p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Scomposizione cassa netta (ultimo anno)</h3><canvas id="avChart" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Serie storica componenti</h3><canvas id="avSerie" height="220"></canvas></div>
+    </div>
+    <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
+    <div class="overflow-x-auto scroll-y">${tabAvanzo(d.per_anno)}</div></div>`);
+  destroyCharts('av');
+  const years=d.per_anno.map(r=>r.anno);
+  const last=d.per_anno[d.per_anno.length-1];
+  charts.avChart=new Chart(makeCanvas(p,'avChart').getContext('2d'),{type:'doughnut',data:{
+    labels:['Accantonata','Vincolata','Destinata investimenti','Libera'],
+    datasets:[{data:[last.quota_accantonata,last.quota_vincolata,last.quota_destinata_investimenti,Math.max(0,last.quota_libera)],backgroundColor:['#a855f7','#3b82f6','#10b981','#f59e0b']}]},
+    options:{plugins:{legend:{position:'bottom'}}}});
+  charts.avSerie=new Chart(makeCanvas(p,'avSerie').getContext('2d'),{type:'bar',data:{
+    labels:years,datasets:[
+      {label:'Accantonata',data:d.per_anno.map(r=>r.quota_accantonata),backgroundColor:'#a855f7',stack:'a'},
+      {label:'Vincolata',data:d.per_anno.map(r=>r.quota_vincolata),backgroundColor:'#3b82f6',stack:'a'},
+      {label:'Dest. investimenti',data:d.per_anno.map(r=>r.quota_destinata_investimenti),backgroundColor:'#10b981',stack:'a'},
+      {label:'Libera',data:d.per_anno.map(r=>r.quota_libera),backgroundColor:'#f59e0b',stack:'a'},
+    ]},options:{...chartBase('€'),scales:{...chartBase('€').scales,x:{...chartBase('€').scales.x,stacked:true},y:{...chartBase('€').scales.y,stacked:true}}}});
+}
+function tabAvanzo(rows){
+  const cols=['anno','cassa_netta_approssimata','quota_accantonata','quota_vincolata','quota_destinata_investimenti','quota_libera'];
+  return `<table class="tbl"><thead><tr>${cols.map(c=>`<th>${c.replace(/_/g,' ')}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c==='anno'?r[c]:money(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// --- 3 Entrate ---
+function renderEntrate(d){
+  const p=el('panel-3'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">3 · Analisi delle entrate</h2>
+    <p class="text-sm text-slate-600 mb-3">Scomposizione per titolo: tributarie (T1), extratributarie (T2), servizi per conto terzi (T3), trasferimenti (T5), regolarizzazioni (T9).</p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Serie storica per titolo</h3><canvas id="enChart" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Composizione % ultimo anno</h3><canvas id="enPie" height="220"></canvas></div>
+    </div>
+    <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
+    <div class="overflow-x-auto scroll-y">${tabEntrate(d.per_anno)}</div></div>`);
+  destroyCharts('en');
+  const years=d.per_anno.map(r=>r.anno);
+  const labels=Object.keys(d.serie_storica);
+  const colors=['#1e40af','#0ea5e9','#10b981','#f59e0b','#a855f7','#ef4444','#64748b'];
+  charts.enChart=new Chart(makeCanvas(p,'enChart').getContext('2d'),{type:'line',data:{
+    labels:years,datasets:labels.map((l,i)=>({label:l,data:years.map(y=>d.serie_storica[l][y]||0),borderColor:colors[i%colors.length],backgroundColor:colors[i%colors.length]+'33',tension:.2}))},
+    options:chartBase('€')});
+  const last=d.per_anno[d.per_anno.length-1];
+  const keys=['Tributarie','Extratributarie','Servizi per conto terzi','Trasferimenti','Anticipazioni','Regolarizzazione'];
+  charts.enPie=new Chart(makeCanvas(p,'enPie').getContext('2d'),{type:'pie',data:{
+    labels:keys,datasets:[{data:keys.map(k=>last[k]||0),backgroundColor:colors}]},
+    options:{plugins:{legend:{position:'right'}}}});
+}
+function tabEntrate(rows){
+  const cols=['anno','Tributarie','Extratributarie','Servizi per conto terzi','Trasferimenti','Anticipazioni','Regolarizzazione','Totale entrate'];
+  return `<table class="tbl"><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c==='anno'?r[c]:money(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// --- 4 Spesa corrente ---
+function renderSpesaCorrente(d){
+  const p=el('panel-4'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">4 · Spesa corrente</h2>
+    <p class="text-sm text-slate-600 mb-3">${d.note||''}</p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Spesa per missione (serie)</h3><canvas id="spChart" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Spesa per dipendenti vs totale</h3><canvas id="spDip" height="220"></canvas></div>
+    </div>
+    <div class="card p-3 mt-3"><h3 class="font-semibold text-sm mb-2">Top missioni per spesa (ultimo anno)</h3><div id="spTop"></div></div>
+    <p class="text-xs text-slate-500 mt-2">Codici dipendenti identificati: <span id="spDipCount">-</span></p>
+  </div>`);
+  destroyCharts('sp');
+  const years=Object.keys(d.serie_totale_spesa_corrente).map(Number).sort((a,b)=>a-b);
+  const missions=Object.keys(d.serie_per_missione);
+  const palette=['#1e40af','#0ea5e9','#06b6d4','#10b981','#84cc16','#eab308','#f59e0b','#f97316','#ef4444','#ec4899','#a855f7','#6366f1','#64748b'];
+  charts.spChart=new Chart(makeCanvas(p,'spChart').getContext('2d'),{type:'line',data:{
+    labels:years,datasets:missions.slice(0,12).map((m,i)=>({label:m,data:years.map(y=>d.serie_per_missione[m][y]||0),borderColor:palette[i%palette.length],backgroundColor:palette[i%palette.length]+'22',tension:.2,hidden:i>5}))},
+    options:chartBase('€')});
+  charts.spDip=new Chart(makeCanvas(p,'spDip').getContext('2d'),{type:'bar',data:{
+    labels:years,datasets:[
+      {label:'Spesa dipendenti',data:years.map(y=>d.serie_dipendenti[y]||0),backgroundColor:'#0ea5e9'},
+      {label:'Spesa corrente totale',data:years.map(y=>d.serie_totale_spesa_corrente[y]||0),backgroundColor:'#1e40af'},
+    ]},options:chartBase('€')});
+  // top missioni ultimo anno
+  const lastY=years[years.length-1];
+  const top=missions.map(m=>({m,v:d.serie_per_missione[m][lastY]||0})).sort((a,b)=>b.v-a.v).slice(0,10);
+  el('spTop').innerHTML=`<table class="tbl"><thead><tr><th>Missione</th><th>${lastY}</th></tr></thead><tbody>${top.map(t=>`<tr><td>${t.m}</td><td>${money(t.v)}</td></tr>`).join('')}</tbody></table>`;
+  const dipCountEl=el('spDipCount');
+  if (dipCountEl) dipCountEl.textContent = (d.n_codici_dipendenti!=null? d.n_codici_dipendenti : 'n.a.');
+}
+
+// --- 5 Investimenti ---
+function renderInvestimenti(d,pop){
+  const p=el('panel-5'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">5 · Investimenti</h2>
+    <p class="text-sm text-slate-600 mb-3">${d.note||''} · Popolazione: ${fmtNum.format(pop)} ab.</p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Spesa totale & pro capite</h3><canvas id="invChart" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Spesa diretta vs trasferimenti c/capitale</h3><canvas id="invComp" height="220"></canvas></div>
+    </div>
+    <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
+    <div class="overflow-x-auto scroll-y">${tabInv(d.per_anno)}</div></div>`);
+  destroyCharts('inv');
+  const years=d.per_anno.map(r=>r.anno);
+  charts.invChart=new Chart(makeCanvas(p,'invChart').getContext('2d'),{data:{
+    labels:years,datasets:[
+      {type:'bar',label:'Spesa totale',data:d.per_anno.map(r=>r.totale),backgroundColor:'#1e40af',yAxisID:'y'},
+      {type:'line',label:'Pro capite',data:d.per_anno.map(r=>r.pro_capite),borderColor:'#ef4444',backgroundColor:'#ef4444',yAxisID:'y1',tension:.2},
+    ]},
+    options:{...chartBase('€'),scales:{x:{...chartBase('€').scales.x},y:{...chartBase('€').scales.y,position:'left'},y1:{type:'linear',position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'€/ab'}}}}});
+  charts.invComp=new Chart(makeCanvas(p,'invComp').getContext('2d'),{type:'bar',data:{
+    labels:years,datasets:[
+      {label:'Spesa diretta',data:d.per_anno.map(r=>r.spesa_diretta),backgroundColor:'#10b981'},
+      {label:'Trasferim. capitale',data:d.per_anno.map(r=>r.trasferimenti_capitale),backgroundColor:'#f59e0b'},
+    ]},options:chartBase('€')});
+}
+function tabInv(rows){
+  const cols=['anno','totale','pro_capite','spesa_diretta','trasferimenti_capitale'];
+  return `<table class="tbl"><thead><tr>${cols.map(c=>`<th>${c.replace(/_/g,' ')}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c==='anno'?r[c]:c==='pro_capite'?num(r[c])+' €':money(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// --- 6 Cassa & debiti ---
+function renderCassaDebiti(d){
+  const p=el('panel-6'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">6 · Cassa & debiti residui</h2>
+    <p class="text-sm text-slate-600 mb-3">${d.per_anno[0]?.nota||''}</p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Cassa cumulata</h3><canvas id="csChart" height="220"></canvas></div>
+      <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Rimborsi mutui vs cassa</h3><canvas id="csMut" height="220"></canvas></div>
+    </div>
+    <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
+    <div class="overflow-x-auto scroll-y">${tabCassa(d.per_anno)}</div></div>`);
+  destroyCharts('cs');
+  const years=d.per_anno.map(r=>r.anno);
+  charts.csChart=new Chart(makeCanvas(p,'csChart').getContext('2d'),{type:'line',data:{
+    labels:years,datasets:[{label:'Cassa cumulata',data:d.per_anno.map(r=>r.cassa_cumulata),borderColor:'#1e40af',backgroundColor:'#1e40af22',fill:true,tension:.2}]},options:chartBase('€')});
+  charts.csMut=new Chart(makeCanvas(p,'csMut').getContext('2d'),{type:'bar',data:{
+    labels:years,datasets:[
+      {label:'Rimborsi mutui',data:d.per_anno.map(r=>r.rimborsi_mutui_anno),backgroundColor:'#ef4444'},
+      {label:'Cassa periodo',data:d.per_anno.map(r=>r.cassa_periodo),backgroundColor:'#10b981'},
+    ]},options:chartBase('€')});
+}
+function tabCassa(rows){
+  const cols=['anno','entrate','uscite','cassa_periodo','cassa_cumulata','rimborsi_mutui_anno','rapporto_cassa_mutui'];
+  return `<table class="tbl"><thead><tr>${cols.map(c=>`<th>${c.replace(/_/g,' ')}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c==='anno'?r[c]:c==='rapporto_cassa_mutui'?num(r[c]):money(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// --- 7 Partecipate ---
+function renderPartecipate(d){
+  const p=el('panel-7'); p.innerHTML='';
+  p.insertAdjacentHTML('beforeend',`<div class="card p-4 mb-4">
+    <h2 class="font-bold text-lg mb-2">7 · Partecipate</h2>
+    <p class="text-sm text-slate-600 mb-3">${d.note||''}</p>
+    <div class="grid md:grid-cols-3 gap-3 mb-3">
+      <div class="card p-3"><div class="text-xs text-slate-500">Codici identificati</div><div class="text-xl font-bold mt-1">${d.n_codici_totali}</div></div>
+      <div class="card p-3"><div class="text-xs text-slate-500">Codici effettivamente usati</div><div class="text-xl font-bold mt-1">${(d.codici_identificati||[]).length}</div></div>
+      <div class="card p-3"><div class="text-xs text-slate-500">Totale ultimo anno</div><div class="text-xl font-bold mt-1">${money(d.per_anno[d.per_anno.length-1]?.totale||0)}</div></div>
+    </div>
+    <div class="card p-3"><h3 class="font-semibold text-sm mb-2">Trasferimenti alle società partecipate (serie)</h3><canvas id="ptChart" height="200"></canvas></div>
+    <h3 class="font-semibold text-sm mt-4 mb-2">Dettaglio per anno</h3>
+    <div class="overflow-x-auto scroll-y">${tabPart(d.per_anno)}</div>
+    <details class="mt-3"><summary class="text-sm font-semibold cursor-pointer">Codici gestionali identificati (${(d.codici_identificati||[]).length})</summary>
+    <div class="text-xs mt-2 font-mono break-all">${(d.codici_identificati||[]).join(', ')||'nessuno'}</div></details>
+  </div>`);
+  destroyCharts('pt');
+  const years=Object.keys(d.serie).map(Number).sort((a,b)=>a-b);
+  charts.ptChart=new Chart(makeCanvas(p,'ptChart').getContext('2d'),{type:'bar',data:{
+    labels:years,datasets:[{label:'Trasferimenti partecipate',data:years.map(y=>d.serie[y]||0),backgroundColor:'#7c3aed'}]},options:chartBase('€')});
+}
+function tabPart(rows){
+  const cols=['anno','totale','n_codici_distinti'];
+  return `<table class="tbl"><thead><tr>${cols.map(c=>`<th>${c.replace(/_/g,' ')}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c==='anno'?r[c]:c==='n_codici_distinti'?r[c]:money(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// ---- chart base options ----
+function chartBase(cur){
+  return {
+    responsive:true,maintainAspectRatio:false,
+    plugins:{legend:{position:'top',labels:{boxWidth:12,font:{size:11}}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmtEUR.format(c.raw)}`}}},
+    scales:{x:{grid:{display:false}},y:{ticks:{callback:v=>fmtEUR.format(v)},title:{display:true,text:cur}}}
+  };
+}
+</script>
+</body>
+</html>
